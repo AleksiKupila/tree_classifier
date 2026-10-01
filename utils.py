@@ -1,4 +1,5 @@
 from torchvision import transforms, datasets
+import torchmetrics
 from torch.utils.data import DataLoader
 from tempfile import TemporaryDirectory
 import torch.nn as nn
@@ -14,12 +15,18 @@ from PIL import Image, ImageOps
 import random
 
 def download_tree_dataset(OUTPUT_DIR): 
+    '''
+    Download the tree dataset
+    '''
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     print(f"Downlading data...") 
     path = kagglehub.dataset_download("erickendric/tree-dataset-of-urban-street-classification-tree", output_dir=OUTPUT_DIR)
     print(f"Path: {path}")
 
 def preprocess_images(src_dir, dst_dir, short_side=512):
+    '''
+    Rotate and downscale the images
+    '''
     src_dir, dst_dir = Path(src_dir), Path(dst_dir)
     exts = {".jpg", ".jpeg", ".png"}
     n_ok = n_fail = 0
@@ -32,10 +39,10 @@ def preprocess_images(src_dir, dst_dir, short_side=512):
 
         try:
             with Image.open(src) as img:
-                img = ImageOps.exif_transpose(img)   
-                img = img.convert("RGB")
+                img = ImageOps.exif_transpose(img)  # If image has exif orientation metadata other than 1, transpose  
+                img = img.convert("RGB")    # Convert to RGB
 
-                if img.width > img.height:          
+                if img.width > img.height:    # If image is sideways, turn it upright      
                     img = img.transpose(Image.Transpose.ROTATE_270)
 
                 scale = short_side / min(img.size)
@@ -52,7 +59,9 @@ def preprocess_images(src_dir, dst_dir, short_side=512):
     print(f"Done: {n_ok} ok, {n_fail} failed -> {dst_dir}")
 
 def imshow(inp, title=None):
-    """Display image for Tensor."""
+    """
+    Display image for Tensor.
+    """
     inp = inp.numpy().transpose((1, 2, 0))
     mean = np.array([0.485, 0.456, 0.406])
     std = np.array([0.229, 0.224, 0.225])
@@ -64,11 +73,13 @@ def imshow(inp, title=None):
     plt.pause(0.001)  # pause a bit so that plots are updated
 
 def show_images(train_ds, resnet=False):
+    '''
+    Visualize a sample of 6 images from the dataset
+    '''
 
-    train_loader = DataLoader(train_ds, batch_size=6, shuffle=True)
+    train_loader = DataLoader(train_ds, batch_size=6, shuffle=True) # loader for the sample
 
-    # Get one batch of images and labels
-    images, labels = next(iter(train_loader))
+    images, labels = next(iter(train_loader))   # Get one batch of images and labels
 
     # Plot the images
     plt.figure(figsize=(12, 6))
@@ -89,8 +100,53 @@ def show_images(train_ds, resnet=False):
     plt.tight_layout()
     plt.show()
 
+def test_model(model, device, test_loader, n_classes):
+    '''
+    Run tests for the model
+    '''
+
+    was_training = model.training
+    
+    accuracy_metric = torchmetrics.classification.Accuracy(task="multiclass", num_classes = n_classes).to(device)
+    precision_micro = torchmetrics.Precision(task="multiclass", average="micro", num_classes=n_classes).to(device)
+    precision_macro = torchmetrics.Precision(task="multiclass", average="macro", num_classes=n_classes).to(device)
+    f1_metric = torchmetrics.F1Score(task="multiclass", num_classes=n_classes).to(device)
+    
+    model.eval()
+    with torch.no_grad():
+        for images, labels in test_loader:
+            # Move to GPU
+            images = images.to(device)
+            labels = labels.to(device)
+            preds = model(images)
+
+            acc = accuracy_metric(preds, labels)
+            pr_micro = precision_micro(preds, labels)
+            pr_macro = precision_macro(preds, labels)
+            f1 = f1_metric(preds, labels)
+
+            #print(f"Accuracy on batch: {acc}") 
+
+    acc = accuracy_metric.compute()
+    pr_micro = precision_micro.compute()
+    pr_macro = precision_macro.compute()
+    f1 = f1_metric.compute()
+
+    print(f"Accuracy on all data: {acc}")
+    print(f"Micro precision on all data: {pr_micro}")
+    print(f"Macro precision on all data on all data: {pr_macro}")
+    print(f"F1 score on all data: {f1}")
+
+    model.train(mode=was_training)
+
+    return acc
+
+
 def visualize_model(model, device, test_loader, class_names, num_images=12, ncols=4,
                     mean=(0.485, 0.456, 0.406), std=(0.229, 0.224, 0.225)):
+    '''
+    Visualize model predicted labels and true labels in a set of images
+    '''
     was_training = model.training
     model.eval()
 
@@ -106,10 +162,11 @@ def visualize_model(model, device, test_loader, class_names, num_images=12, ncol
     shown = 0
     try:
         with torch.no_grad():
-            for inputs, labels in test_loader:
-                preds = model(inputs.to(device)).argmax(dim=1).cpu()
+            for images, labels in test_loader:
 
-                for img, label, pred in zip(inputs, labels, preds):
+                preds = model(images.to(device)).argmax(dim=1).cpu()
+
+                for img, label, pred in zip(images, labels, preds):
                     img = (img * std + mean).clamp(0, 1)          # undo Normalize
                     ax = axes[shown]
                     ax.imshow(img.permute(1, 2, 0).numpy())
@@ -132,7 +189,9 @@ def visualize_model(model, device, test_loader, class_names, num_images=12, ncol
         model.train(mode=was_training)
 
 def load_data(train_dir, val_dir, test_dir, resnet=False, IMG_SIZE = 224):
-
+    '''
+    Define transformers, load datasets
+    '''
     if resnet:
         mean = [0.485, 0.456, 0.406] 
         std = [0.229, 0.224, 0.225]
@@ -147,15 +206,15 @@ def load_data(train_dir, val_dir, test_dir, resnet=False, IMG_SIZE = 224):
     ])
 
     val_tfms = transforms.Compose([
-    transforms.Resize((256, 256)),
-    transforms.CenterCrop(224),         
+    transforms.Resize((IMG_SIZE + 32, IMG_SIZE + 32)),
+    transforms.CenterCrop(IMG_SIZE),         
     transforms.ToTensor(),                          
     transforms.Normalize(mean, std),
     ])
 
     test_tfms = transforms.Compose([
-        transforms.Resize((256, 256)),
-        transforms.CenterCrop(224),         
+        transforms.Resize((IMG_SIZE + 32, IMG_SIZE + 32)),
+        transforms.CenterCrop(IMG_SIZE),         
         transforms.ToTensor(),                           
         transforms.Normalize(mean, std),
     ])
@@ -172,7 +231,9 @@ def load_data(train_dir, val_dir, test_dir, resnet=False, IMG_SIZE = 224):
     return train_ds, val_ds, test_ds
 
 def create_dataloader(ds, batch_size, num_workers):
-
+    '''
+    Create and return a dataloader
+    '''
     loader = DataLoader(ds, batch_size=batch_size, 
                         shuffle=True,
                         num_workers=num_workers, 
@@ -183,7 +244,9 @@ def create_dataloader(ds, batch_size, num_workers):
     return loader
 
 def run_epoch(model, loader, device, optimizer, criterion, train=True):
-
+    '''
+    Run a single epoch
+    '''
     # Enable or disable autograd depending on if training or evaluating
     if train:
         model.train()
@@ -216,8 +279,8 @@ def run_epoch(model, loader, device, optimizer, criterion, train=True):
             loss.backward()
             optimizer.step()
 
-        total_loss += loss.item()
-        predictions = logits.argmax(dim=1)
+        total_loss += loss.item()   # Sum image loss to total loss
+        predictions = logits.argmax(dim=1)  # Make predictions
         correct_predictions += (predictions == labels).sum().item()
         total += images.size(0)
 
@@ -233,10 +296,12 @@ def run_epoch(model, loader, device, optimizer, criterion, train=True):
 
 
 def train_model(model, criterion, optimizer, scheduler, epochs, train_loader, val_loader, device):
-
+    '''
+    Main model training loop
+    '''
         # Create a temporary directory to save training checkpoints
     with TemporaryDirectory() as tempdir:
-        best_model_params_path = os.path.join(tempdir, 'best_model_params.pt')
+        best_model_params_path = 'resnet18_best.pt'
 
         torch.save(model.state_dict(), best_model_params_path)
         print(f"Starting training, {epochs} epochs")
@@ -248,17 +313,17 @@ def train_model(model, criterion, optimizer, scheduler, epochs, train_loader, va
             if epoch%5 == 0:
                 print(f"\nTraining, epoch [{epoch}/{epochs}]")
                 print(f"------------")
-
+            # Complete training and validation phases
             train_loss, train_acc = run_epoch(model, train_loader, device, optimizer, criterion, train=True)
             val_loss, val_acc = run_epoch(model, val_loader, device, optimizer, criterion, train=False)
-
+            # If model is the best one yet, create a checkpoint of it
             if val_acc > best_acc:
                 best_acc = val_acc
                 torch.save(model.state_dict(), best_model_params_path)
 
             if scheduler is not None:
                 scheduler.step()
-
+            # Add metrics to lists for plotting later
             train_losses.append(train_loss)
             val_losses.append(val_loss)
 
@@ -266,8 +331,13 @@ def train_model(model, criterion, optimizer, scheduler, epochs, train_loader, va
             val_accuracies.append(val_acc)
 
         print("Training complete\n")
-
-        return model, train_losses, train_accuracies, val_losses, val_accuracies
+        # Save the best model
+        if best_acc is not None:
+            model.load_state_dict(torch.load(best_model_params_path, weights_only=True))
+            torch.save(model.state_dict(), best_model_params_path)
+            print(f"Succesfully saved model!")
+        
+    return model, train_losses, train_accuracies, val_losses, val_accuracies
 
 
 def plot_loss(title, train_loss, val_loss):

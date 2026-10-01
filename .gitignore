@@ -219,3 +219,6 @@ __marimo__/
 
 # Aleksi
 data/
+resnet*
+resnet18_best.pt
+resnet34_best.pt
