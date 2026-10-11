@@ -58,17 +58,17 @@ def preprocess_images(src_dir, dst_dir, short_side=512):
     print(f"Done: {n_ok} ok, {n_fail} failed -> {dst_dir}")
 
 
-def load_data(train_dir, val_dir, test_dir, resnet=False, IMG_SIZE = 224):
+def load_data(train_dir, val_dir, test_dir, resnet=False, IMG_SIZE_Y = 224, IMG_SIZE_X = 224):
     '''
     Define transformers, load datasets
     '''
-    if resnet:
-        mean = [0.485, 0.456, 0.406] 
-        std = [0.229, 0.224, 0.225]
+    mean = [0.485, 0.456, 0.406] 
+    std = [0.229, 0.224, 0.225]
     
     # Define transformations for training data (with augmentations)
     train_tfms = transforms.Compose([
-        transforms.RandomResizedCrop(IMG_SIZE),           # Resize images
+        #transforms.RandomResizedCrop(IMG_SIZE_X, scale=(0.5, 1)),
+        transforms.RandomResizedCrop((IMG_SIZE_X, IMG_SIZE_Y), scale=(0.5, 1.0)),             # Resize images
         transforms.RandomHorizontalFlip(p=0.5),            # Randomly flip images horizontally (50% chance)
         #transforms.RandomRotation(degrees=10),             # Randomly rotate images within ±10 degrees
         transforms.ToTensor(),                             # Convert image to PyTorch tensor (HWC → CHW, normalized to [0,1])
@@ -76,15 +76,17 @@ def load_data(train_dir, val_dir, test_dir, resnet=False, IMG_SIZE = 224):
     ])
 
     val_tfms = transforms.Compose([
-    transforms.Resize((IMG_SIZE + 32, IMG_SIZE + 32)),
-    transforms.CenterCrop(IMG_SIZE),         
+    transforms.Resize((IMG_SIZE_X + 32, IMG_SIZE_Y + 32)),
+    #transforms.CenterCrop(IMG_SIZE_X),
+    transforms.CenterCrop((IMG_SIZE_X, IMG_SIZE_Y)),         
     transforms.ToTensor(),                          
     transforms.Normalize(mean, std),
     ])
 
     test_tfms = transforms.Compose([
-        transforms.Resize((IMG_SIZE + 32, IMG_SIZE + 32)),
-        transforms.CenterCrop(IMG_SIZE),         
+        transforms.Resize((IMG_SIZE_X + 32, IMG_SIZE_Y + 32)),
+        #transforms.CenterCrop(IMG_SIZE_X),
+        transforms.CenterCrop((IMG_SIZE_X, IMG_SIZE_Y)),        
         transforms.ToTensor(),                           
         transforms.Normalize(mean, std),
     ])
@@ -100,12 +102,12 @@ def load_data(train_dir, val_dir, test_dir, resnet=False, IMG_SIZE = 224):
 
     return train_ds, val_ds, test_ds
 
-def create_dataloader(ds, batch_size, num_workers):
+def create_dataloader(ds, batch_size, num_workers, train=True):
     '''
     Create and return a dataloader
     '''
     loader = DataLoader(ds, batch_size=batch_size, 
-                        shuffle=True,
+                        shuffle=train,
                         num_workers=num_workers, 
                         pin_memory=True,
                         persistent_workers=True,

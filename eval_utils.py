@@ -1,7 +1,9 @@
 import torchmetrics, torch, math, utils
+from torchmetrics.classification import MulticlassConfusionMatrix
 import numpy as np
 import matplotlib.pyplot as plt
 from torch.utils.data import DataLoader
+
 
 def imshow(inp, title=None):
     """
@@ -45,7 +47,7 @@ def show_images(train_ds, resnet=False):
     plt.tight_layout()
     plt.show()
 
-def test_model(model, device, test_loader, n_classes):
+def test_model(model, device, test_loader, n_classes, class_names):
     '''
     Run tests for the model
     '''
@@ -56,7 +58,8 @@ def test_model(model, device, test_loader, n_classes):
     precision_micro = torchmetrics.Precision(task="multiclass", average="micro", num_classes=n_classes).to(device)
     precision_macro = torchmetrics.Precision(task="multiclass", average="macro", num_classes=n_classes).to(device)
     f1_metric = torchmetrics.F1Score(task="multiclass", num_classes=n_classes).to(device)
-    
+    confusion_matrix = MulticlassConfusionMatrix(n_classes, normalize='true').to(device)
+
     model.eval()
     with torch.no_grad():
         for images, labels in test_loader:
@@ -69,18 +72,20 @@ def test_model(model, device, test_loader, n_classes):
             pr_micro = precision_micro(preds, labels)
             pr_macro = precision_macro(preds, labels)
             f1 = f1_metric(preds, labels)
-
+            confusion_matrix.update(preds, labels)
             #print(f"Accuracy on batch: {acc}") 
 
     acc = accuracy_metric.compute()
     pr_micro = precision_micro.compute()
     pr_macro = precision_macro.compute()
     f1 = f1_metric.compute()
+    cm = confusion_matrix.compute()
 
     print(f"Accuracy on all data: {acc}")
     print(f"Micro precision on all data: {pr_micro}")
     print(f"Macro precision on all data on all data: {pr_macro}")
     print(f"F1 score on all data: {f1}")
+    plot_cm(confusion_matrix, class_names)
 
     model.train(mode=was_training)
 
@@ -96,7 +101,7 @@ def get_n_best(logits, n):
 
     return n_best_results
 
-def visualize_model(model, device, test_ds, class_names, num_images=12, ncols=4, n=3,
+def visualize_model(model, device, test_ds, class_names, num_images=16, ncols=4, n=3,
                     mean=(0.485, 0.456, 0.406), std=(0.229, 0.224, 0.225)):
     '''
     Visualize model predicted labels and true labels in a set of images
@@ -120,13 +125,11 @@ def visualize_model(model, device, test_ds, class_names, num_images=12, ncols=4,
     mean = torch.tensor(mean).view(3, 1, 1)
     std = torch.tensor(std).view(3, 1, 1)
 
-    shown = 0
     try:
         with torch.no_grad():
 
             logits = model(images.to(device))
             preds = logits.argmax(dim=1).cpu()
-
             n_best_results = get_n_best(logits, n)
 
             ax_n = 0
@@ -210,5 +213,14 @@ def plot_acc(title, train_acc, val_acc):
     plt.legend()
     plt.grid(True, alpha=0.3)
     plt.tight_layout()
-    print(f"Best values: Training accuracy: {train_acc[-1]:.4f}, Validation accuracy: {val_acc[-1]:.4f}")
+    print(f"Best values: Training accuracy: {max(train_acc):.4f}, Validation accuracy: {max(val_acc):.4f}")
     plt.show()
+
+def plot_cm(cm, class_names):
+    fig, ax = plt.subplots(1,1,figsize=(12,12))
+    ax.set_title("Confusion matrix", fontsize=18)
+    plt.setp(ax.get_xticklabels(), rotation=45, ha="right", rotation_mode="anchor", fontsize=7)
+    plt.setp(ax.get_yticklabels(), fontsize=7)
+    
+    plt.tight_layout()
+    cm.plot(ax=ax, labels=class_names)
